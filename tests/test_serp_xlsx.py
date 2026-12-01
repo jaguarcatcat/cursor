@@ -148,6 +148,18 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(by_title["Выпадет"], "выпала в последнем срезе")
         self.assertEqual(by_title["Новый топ"], "появилась позже первого среза")
 
+    def test_platform_history_tracks_domain_across_periods(self) -> None:
+        headers, rows = serp_xlsx.build_platform_history(
+            [("t1", PREV), ("t2", CURR)]
+        )
+        self.assertIn("Карточек: t1", headers)
+        self.assertIn("Карточек: t2", headers)
+        by_domain = {row[1]: row for row in rows}
+        self.assertEqual(by_domain["sostav.ru"][2], 1)
+        self.assertEqual(by_domain["sostav.ru"][3], 1)
+        self.assertEqual(by_domain["forbes.ru"][-1], "появилась")
+        self.assertEqual(by_domain["repost.news"][-1], "ушла")
+
 
 if __name__ == "__main__":
     unittest.main()

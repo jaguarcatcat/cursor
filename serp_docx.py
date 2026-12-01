@@ -116,6 +116,7 @@ def write_comparison_docx(
     previous_label: str = "предыдущий скрининг",
     current_label: str = "актуальный срез",
     baseline: list[dict[str, Any]] | None = None,
+    history: list[tuple[str, list[dict[str, Any]]]] | None = None,
 ) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -207,5 +208,24 @@ def write_comparison_docx(
         run = paragraph.add_run(f"{block}: ")
         run.bold = True
         paragraph.add_run(str(conclusion))
+    if history:
+        _heading(document, "Сводка по всем периодам", 2)
+        period_headers, period_rows = sx.build_period_summary(history)
+        _add_table(document, period_headers, period_rows)
+        _heading(document, "Площадки по всем периодам", 2)
+        platform_headers, platform_rows = sx.build_platform_history(history)
+        _add_table(document, platform_headers, platform_rows[:25])
+        _heading(document, "Публикации с заметной динамикой", 2)
+        _pub_headers, pub_rows = sx.build_publication_history(history)
+        notable = [
+            row
+            for row in pub_rows
+            if row[-1] in {"выпала в последнем срезе", "появилась позже первого среза", "в итоге выше", "в итоге ниже"}
+        ]
+        _add_table(
+            document,
+            ["Заголовок", "СМИ", "Траектория"],
+            [[row[0], row[1], row[-1]] for row in notable[:40]],
+        )
     document.save(path)
     return path

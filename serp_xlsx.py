@@ -335,6 +335,196 @@ def trajectory_label(positions: list[int | None]) -> str:
     return "колебалась"
 
 
+DOMAIN_ALIASES = {
+    "m.repost.news": "repost.news",
+    "www.repost.news": "repost.news",
+}
+
+SOURCE_DOMAIN_HINTS = (
+    ("наблюдател", "nabludatel.od.ua"),
+    ("nabludatel", "nabludatel.od.ua"),
+    ("мегаполис", "megapolisonline.ru"),
+    ("репост", "repost.news"),
+    ("sostav", "sostav.ru"),
+    ("forbes", "forbes.ru"),
+    ("право", "pravo.ru"),
+    ("сноб", "snob.ru"),
+    ("осетия", "ossetia.tv"),
+    ("sakhaday", "sakhaday.ru"),
+    ("vesti", "vmo24.ru"),
+    ("подмосков", "vmo24.ru"),
+    ("проект", "proekt.media"),
+    ("парламент", "parlament.ua"),
+    ("posta", "posta-magazine.ru"),
+    ("life", "life.ru"),
+    ("armenpress", "armenpress.am"),
+    ("the art newspaper", "theartnewspaper.ru"),
+    ("hello", "hellomagazine.com"),
+)
+
+
+def platform_key(item: dict[str, Any]) -> str:
+    domain = str(item.get("domain") or "").lower().removeprefix("www.")
+    domain = DOMAIN_ALIASES.get(domain, domain)
+    if domain and domain not in {"news.google.com", ""}:
+        return domain
+    source = str(item.get("source") or "").lower().replace("ё", "е")
+    for needle, mapped in SOURCE_DOMAIN_HINTS:
+        if needle in source:
+            return mapped
+    return source or domain or "неизвестно"
+
+
+def publication_identity(item: dict[str, Any]) -> tuple[str, str] | None:
+    article_id = article_id_from_item(item)
+    if article_id:
+        return ("id", article_id)
+    title = norm_title(item)
+    if title:
+        return ("title", title)
+    url = gnp.canonical_url(str(item.get("url") or ""))
+    if url and "news.google.com" not in url:
+        return ("url", url)
+    return None
+
+
+def build_period_summary(snapshots: list[tuple[str, list[dict[str, Any]]]]) -> tuple[list[str], list[list[Any]]]:
+    headers = [
+        "Срез",
+        "Карточек",
+        "Запросов",
+        "Площадок",
+        "Негатив",
+        "Нейтральных",
+        "Позитивных",
+        "Топ площадка",
+        "Карточек топ-площадки",
+    ]
+    rows: list[list[Any]] = []
+    for label, items in snapshots:
+        platforms = Counter(platform_key(item) for item in items)
+        tone = Counter(
+            gnp.classify_tone(str(item.get("title") or ""), str(item.get("url") or ""), str(item.get("snippet") or ""))
+            for item in items
+        )
+        top_platform, top_count = platforms.most_common(1)[0] if platforms else ("—", 0)
+        rows.append(
+            [
+                label,
+                len(items),
+                len({item.get("query") for item in items if item.get("query")}),
+                len(platforms),
+                tone.get("негативная", 0),
+                tone.get("нейтральная", 0),
+                tone.get("позитивная", 0),
+                top_platform,
+                top_count,
+            ]
+        )
+    return headers, rows
+
+
+def build_platform_history(
+    snapshots: list[tuple[str, list[dict[str, Any]]]],
+) -> tuple[list[str], list[list[Any]]]:
+    labels = [label for label, _rows in snapshots]
+    counts: list[Counter[str]] = []
+    names: dict[str, str] = {}
+    for _label, items in snapshots:
+        counter: Counter[str] = Counter()
+        for item in items:
+            key = platform_key(item)
+            counter[key] += 1
+            source = str(item.get("source") or key)
+            if key not in names or "news.google.com" in str(item.get("domain") or ""):
+                names[key] = source
+            elif "news.google.com" not in str(item.get("domain") or ""):
+                names[key] = source
+        counts.append(counter)
+    platforms = sorted(
+        set().union(*counts) if counts else set(),
+        key=lambda key: (-counts[-1].get(key, 0), -sum(counter.get(key, 0) for counter in counts), key),
+    )
+    headers = (
+        ["Площадка", "Домен"]
+        + [f"Карточек: {label}" for label in labels]
+        + ["Δ к прошлому", "Δ последний−первый", "Динамика"]
+    )
+    rows: list[list[Any]] = []
+    for platform in platforms:
+        series = [counter.get(platform, 0) for counter in counts]
+        delta_prev = series[-1] - series[-2] if len(series) > 1 else series[-1]
+        delta_span = series[-1] - series[0]
+        if series[-1] == 0 and any(series[:-1]):
+            dynamics = "ушла"
+        elif series[0] == 0 and series[-1] > 0:
+            dynamics = "появилась"
+        elif delta_prev > 0:
+            dynamics = "рост"
+        elif delta_prev < 0:
+            dynamics = "падение"
+        else:
+            dynamics = "без изменений"
+        rows.append(
+            [names.get(platform, platform), platform, *series, delta_prev, delta_span, dynamics]
+        )
+    return headers, rows
+
+
+def build_publication_history(
+    snapshots: list[tuple[str, list[dict[str, Any]]]],
+) -> tuple[list[str], list[list[Any]]]:
+    maps: list[tuple[str, dict[tuple[str, str], dict[str, Any]]]] = []
+    for label, items in snapshots:
+        mapping: dict[tuple[str, str], dict[str, Any]] = {}
+        for item in items:
+            key = publication_identity(item)
+            if not key:
+                continue
+            current = mapping.get(key)
+            if current is None or (position_number(item.get("position")) or 999) < (
+                position_number(current.get("position")) or 999
+            ):
+                mapping[key] = item
+        maps.append((label, mapping))
+    keys = set()
+    for _label, mapping in maps:
+        keys |= set(mapping)
+    headers = (
+        ["Заголовок", "СМИ", "Домен", "URL"]
+        + [f"Лучшая позиция: {label}" for label, _mapping in maps]
+        + ["Траектория"]
+    )
+    rows: list[list[Any]] = []
+    for key in sorted(keys, key=lambda item: item[1]):
+        latest = None
+        positions: list[int | None] = []
+        pos_cells: list[Any] = []
+        for _label, mapping in maps:
+            item = mapping.get(key)
+            if item:
+                latest = item
+                number = position_number(item.get("position"))
+                positions.append(number)
+                pos_cells.append(item.get("position"))
+            else:
+                positions.append(None)
+                pos_cells.append("—")
+        if latest is None:
+            continue
+        rows.append(
+            [
+                latest.get("title"),
+                latest.get("source"),
+                latest.get("domain"),
+                latest.get("url") or key[1],
+                *pos_cells,
+                trajectory_label(positions),
+            ]
+        )
+    return headers, rows
+
+
 def build_trend(
     snapshots: list[tuple[str, list[dict[str, Any]]]],
 ) -> tuple[list[str], list[list[Any]]]:
@@ -493,6 +683,7 @@ def write_comparison_xlsx(
     current_label: str = "актуальный срез",
     baseline: list[dict[str, Any]] | None = None,
     baseline_label: str = "первый скрининг",
+    history: list[tuple[str, list[dict[str, Any]]]] | None = None,
 ) -> Path:
     current = enrich_publisher_urls(current, previous, *( [baseline] if baseline else [] ))
     previous = enrich_publisher_urls(previous, *( [baseline] if baseline else [] ))
@@ -648,7 +839,20 @@ def write_comparison_xlsx(
     analytics_sheet = book.create_sheet("Аналитика")
     _write_rows(analytics_sheet, ["Блок", "Вывод"], build_analytics_lines(previous, current, cmp)[1:])
 
-    if baseline:
+    if history:
+        period_headers, period_rows = build_period_summary(history)
+        period_sheet = book.create_sheet("Сводка периодов")
+        _write_rows(period_sheet, period_headers, period_rows)
+        platform_headers, platform_rows = build_platform_history(history)
+        platform_sheet = book.create_sheet("Площадки все периоды")
+        _write_rows(platform_sheet, platform_headers, platform_rows)
+        pub_headers, pub_rows = build_publication_history(history)
+        pub_sheet = book.create_sheet("Публикации все периоды")
+        _write_rows(pub_sheet, pub_headers, pub_rows)
+        trend_headers, trend_rows = build_trend(history)
+        all_trend_sheet = book.create_sheet("Динамика всех срезов")
+        _write_rows(all_trend_sheet, trend_headers, trend_rows)
+    elif baseline:
         trend_headers, trend_rows = build_trend(
             [
                 (baseline_label, baseline),
