@@ -360,6 +360,9 @@ SOURCE_DOMAIN_HINTS = (
     ("armenpress", "armenpress.am"),
     ("the art newspaper", "theartnewspaper.ru"),
     ("hello", "hellomagazine.com"),
+    ("фонтанка", "fontanka.ru"),
+    ("fontanka", "fontanka.ru"),
+    ("newspot", "newspot.ru"),
 )
 
 
