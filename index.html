@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Сбор Google News</title>
+  <style>
+    :root {
+      --bg: #12151a;
+      --panel: #1c222b;
+      --ink: #ece7dc;
+      --mute: #9a9286;
+      --line: #2c3542;
+      --accent: #c4a574;
+      --ok: #8fba7a;
+      --bad: #d37a6a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(1200px 500px at 10% -10%, #2a241c 0%, var(--bg) 55%);
+      color: var(--ink);
+      font: 16px/1.45 "Segoe UI", system-ui, sans-serif;
+    }
+    main { max-width: 920px; margin: 0 auto; padding: 36px 20px 64px; }
+    h1 { font-family: Georgia, "Iowan Old Style", serif; font-size: 34px; font-weight: 600; margin: 0 0 8px; }
+    .lead, .hint, .status, .path { color: var(--mute); }
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 20px;
+      margin: 20px 0;
+    }
+    label { display: block; margin: 0 0 8px; color: var(--accent); font-size: 13px; letter-spacing: .04em; text-transform: uppercase; }
+    textarea, input {
+      width: 100%;
+      background: #12161c;
+      color: var(--ink);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font: inherit;
+    }
+    textarea { min-height: 110px; resize: vertical; }
+    .row { display: grid; grid-template-columns: 1fr 160px; gap: 12px; margin-top: 14px; }
+    button {
+      background: var(--accent);
+      color: #19160f;
+      border: 0;
+      border-radius: 999px;
+      padding: 12px 20px;
+      font: 600 16px/1 inherit;
+      cursor: pointer;
+    }
+    button:disabled { opacity: .55; cursor: wait; }
+    .warn {
+      background: #3a241f;
+      color: #f0c7be;
+      padding: 12px 14px;
+      border-radius: 10px;
+      margin: 16px 0;
+      display: none;
+    }
+    .ok { color: var(--ok); }
+    .bad { color: var(--bad); }
+    a { color: var(--accent); }
+    ul { padding-left: 18px; }
+    pre {
+      background: #12161c;
+      border-radius: 10px;
+      padding: 12px;
+      overflow: auto;
+      color: #cfc6b8;
+      min-height: 72px;
+    }
+    #token-wrap { display: none; margin-top: 14px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Сбор Google News</h1>
+  <p class="lead">Панель работает на сервере в сети. Откройте этот адрес в браузере с любого устройства, нажмите <b>Собрать отчёт</b> — документ сохранится на сервере в каталоге <code>otchet</code> и появится в списке ниже.</p>
+  <div class="warn" id="offline">Нет связи с панелью на этом домене. Проверьте, что служба <code>google-news-otchet</code> запущена и nginx проксирует на порт 8765.</div>
+  <div class="warn" id="need-auth">Нужен ключ доступа с сервера (переменная <code>AUTH_TOKEN</code>). Введите его один раз — браузер запомнит на этой вкладке.</div>
+
+  <section class="panel">
+    <label for="queries">Запросы, по одному на строку</label>
+    <textarea id="queries">лобов вадим университет синергия
+лобов вадим синергия
+лобов вадим
+лобов вадим георгиевич университет синергия
+лобов вадим георгиевич синергия
+лобов вадим георгиевич
+вадим георгиевич лобов синергия
+вадим георгиевич лобов
+вадим лобов университет синергия
+вадим лобов синергия
+вадим лобов</textarea>
+    <div id="token-wrap">
+      <label for="token">Ключ доступа</label>
+      <input id="token" type="password" autocomplete="off" placeholder="AUTH_TOKEN">
+    </div>
+    <div class="row">
+      <div>
+        <label for="limit">Глубина выдачи</label>
+        <input id="limit" type="number" min="1" max="50" value="20">
+      </div>
+      <div style="align-self:end">
+        <button id="run" type="button">Собрать отчёт</button>
+      </div>
+    </div>
+    <p class="status" id="status">Готово к запуску.</p>
+    <p class="path" id="saved"></p>
+  </section>
+
+  <section class="panel">
+    <label>Журнал</label>
+    <pre id="log">ожидание сервера…</pre>
+  </section>
+
+  <section class="panel">
+    <label>Отчёты на сервере</label>
+    <div id="reports"><p class="hint">Пока нет сохранённых отчётов.</p></div>
+  </section>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const tokenKey = "otchet_token";
+
+  function token() {
+    return ($("token").value || sessionStorage.getItem(tokenKey) || "").trim();
+  }
+
+  function headers(json) {
+    const out = {};
+    if (json) out["Content-Type"] = "application/json";
+    const value = token();
+    if (value) out["X-Auth-Token"] = value;
+    return out;
+  }
+
+  async function request(path, options = {}) {
+    const res = await fetch(path, { credentials: "same-origin", ...options });
+    const data = await res.json();
+    if (res.status === 401) {
+      $("need-auth").style.display = "block";
+      $("token-wrap").style.display = "block";
+      throw new Error(data.error || "Нужен ключ доступа");
+    }
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    return data;
+  }
+
+  function renderReports(items) {
+    if (!items || !items.length) {
+      $("reports").innerHTML = '<p class="hint">Пока нет сохранённых отчётов.</p>';
+      return;
+    }
+    $("reports").innerHTML = "<ul>" + items.map((item) => {
+      return `<li><a href="${item.url}" target="_blank" rel="noopener">${item.id}</a> — ${item.modified}</li>`;
+    }).join("") + "</ul>";
+  }
+
+  async function refresh() {
+    try {
+      const data = await request("/api/status", { headers: headers() });
+      $("offline").style.display = "none";
+      if (data.auth_required) {
+        $("token-wrap").style.display = "block";
+      }
+      if (token()) sessionStorage.setItem(tokenKey, token());
+      $("need-auth").style.display = "none";
+      $("log").textContent = (data.log || []).join("\n") || "сервер на связи";
+      renderReports(data.reports);
+      if (data.running) {
+        $("status").textContent = "Идёт сбор выдачи Google News…";
+        $("run").disabled = true;
+      } else {
+        $("run").disabled = false;
+        if (data.error) {
+          $("status").innerHTML = '<span class="bad">' + data.error + "</span>";
+        } else if (data.last) {
+          $("status").innerHTML = '<span class="ok">Последний сбор: ' + data.last.checked_at + ", карточек: " + data.last.count + "</span>";
+          $("saved").innerHTML = 'Документ: <a href="' + data.last.report_url + '" target="_blank">открыть отчёт</a> · <code>' + data.last.run_id + "</code>";
+        }
+      }
+      return true;
+    } catch (err) {
+      if (String(err.message).includes("ключ")) {
+        $("offline").style.display = "none";
+        $("log").textContent = err.message;
+      } else {
+        $("offline").style.display = "block";
+        $("log").textContent = "нет связи с панелью на этом домене";
+      }
+      return false;
+    }
+  }
+
+  $("token").value = sessionStorage.getItem(tokenKey) || "";
+  $("run").addEventListener("click", async () => {
+    $("run").disabled = true;
+    $("status").textContent = "Запускаю сбор…";
+    $("saved").textContent = "";
+    try {
+      if (token()) sessionStorage.setItem(tokenKey, token());
+      const queries = $("queries").value.split(/\n/).map((s) => s.trim()).filter(Boolean);
+      const data = await request("/api/collect", {
+        method: "POST",
+        headers: headers(true),
+        body: JSON.stringify({ queries, limit: Number($("limit").value || 20), token: token() }),
+      });
+      $("status").innerHTML = '<span class="ok">Готово. Карточек: ' + data.count + "</span>";
+      $("saved").innerHTML = 'Сохранено как <code>' + data.run_id + '</code>. <a href="' + data.report_url + '" target="_blank">Открыть отчёт</a>';
+    } catch (err) {
+      $("status").innerHTML = '<span class="bad">' + err.message + "</span>";
+    } finally {
+      await refresh();
+    }
+  });
+
+  refresh();
+  setInterval(refresh, 3000);
+</script>
+</body>
+</html>
