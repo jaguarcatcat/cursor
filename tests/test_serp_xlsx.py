@@ -160,6 +160,24 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(by_domain["forbes.ru"][-1], "появилась")
         self.assertEqual(by_domain["repost.news"][-1], "ушла")
 
+    def test_new_platforms_marks_first_seen_vs_returned(self) -> None:
+        older = [{"source": "Forbes.ru", "domain": "forbes.ru", "title": "Old"}]
+        previous = [{"source": "Сноб", "domain": "snob.ru", "title": "Snob"}]
+        current = [
+            {"source": "Forbes.ru", "domain": "forbes.ru", "title": "Back"},
+            {"source": "Newspot.ru", "domain": "newspot.ru", "title": "Fresh"},
+        ]
+        headers, rows = serp_xlsx.build_new_platforms(
+            previous,
+            current,
+            history=[("t0", older), ("t1", previous), ("t2", current)],
+        )
+        self.assertIn("Не было ни в одном прошлом срезе", headers)
+        by_domain = {row[1]: row for row in rows}
+        self.assertEqual(by_domain["newspot.ru"][4], "да")
+        self.assertEqual(by_domain["forbes.ru"][4], "нет (была раньше)")
+        self.assertNotIn("snob.ru", by_domain)
+
 
 if __name__ == "__main__":
     unittest.main()

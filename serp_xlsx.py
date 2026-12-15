@@ -6,7 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -363,6 +363,13 @@ SOURCE_DOMAIN_HINTS = (
     ("фонтанка", "fontanka.ru"),
     ("fontanka", "fontanka.ru"),
     ("newspot", "newspot.ru"),
+    ("россия онлайн", "russia-on.ru"),
+    ("russia-on", "russia-on.ru"),
+    ("world news", "w-n.com.ua"),
+    ("w-n.com", "w-n.com.ua"),
+    ("newsroom24", "newsroom24.ru"),
+    ("федерация шахмат", "ruchess.ru"),
+    ("рапси", "rapsinews.ru"),
 )
 
 
@@ -470,6 +477,61 @@ def build_platform_history(
             dynamics = "без изменений"
         rows.append(
             [names.get(platform, platform), platform, *series, delta_prev, delta_span, dynamics]
+        )
+    return headers, rows
+
+
+def build_new_platforms(
+    previous: list[dict[str, Any]],
+    current: list[dict[str, Any]],
+    history: list[tuple[str, list[dict[str, Any]]]] | None = None,
+) -> tuple[list[str], list[list[Any]]]:
+    prev_keys = {platform_key(item) for item in previous}
+    earlier = history[:-1] if history and len(history) > 1 else ()
+    hist_keys: set[str] = set()
+    for _label, items in earlier:
+        hist_keys |= {platform_key(item) for item in items}
+    if not hist_keys:
+        hist_keys = set(prev_keys)
+
+    curr_counts: Counter[str] = Counter()
+    names: dict[str, str] = {}
+    samples: dict[str, list[str]] = defaultdict(list)
+    for item in current:
+        key = platform_key(item)
+        curr_counts[key] += 1
+        source = str(item.get("source") or key)
+        if key not in names or "news.google.com" in str(item.get("domain") or ""):
+            names[key] = source
+        elif "news.google.com" not in str(item.get("domain") or ""):
+            names[key] = source
+        title = str(item.get("title") or "").strip()
+        if title and title not in samples[key]:
+            samples[key].append(title)
+
+    headers = [
+        "Площадка",
+        "Домен",
+        "Карточек сейчас",
+        "Не было в предыдущем срезе",
+        "Не было ни в одном прошлом срезе",
+        "Примеры заголовков",
+    ]
+    rows: list[list[Any]] = []
+    for key, count in curr_counts.most_common():
+        vs_prev = key not in prev_keys
+        vs_all = key not in hist_keys
+        if not vs_prev:
+            continue
+        rows.append(
+            [
+                names.get(key, key),
+                key,
+                count,
+                "да",
+                "да" if vs_all else "нет (была раньше)",
+                " | ".join(samples[key][:3]),
+            ]
         )
     return headers, rows
 
@@ -841,6 +903,10 @@ def write_comparison_xlsx(
 
     analytics_sheet = book.create_sheet("Аналитика")
     _write_rows(analytics_sheet, ["Блок", "Вывод"], build_analytics_lines(previous, current, cmp)[1:])
+
+    new_plat_headers, new_plat_rows = build_new_platforms(previous, current, history)
+    new_plat_sheet = book.create_sheet("Новые площадки")
+    _write_rows(new_plat_sheet, new_plat_headers, new_plat_rows)
 
     if history:
         period_headers, period_rows = build_period_summary(history)

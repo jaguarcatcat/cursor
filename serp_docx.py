@@ -208,6 +208,12 @@ def write_comparison_docx(
         run = paragraph.add_run(f"{block}: ")
         run.bold = True
         paragraph.add_run(str(conclusion))
+    new_plat_headers, new_plat_rows = sx.build_new_platforms(previous, current, history)
+    _heading(document, "Новые площадки", 2)
+    if new_plat_rows:
+        _add_table(document, new_plat_headers, new_plat_rows)
+    else:
+        document.add_paragraph("Новых площадок относительно предыдущего среза нет.")
     if history:
         _heading(document, "Сводка по всем периодам", 2)
         period_headers, period_rows = sx.build_period_summary(history)
